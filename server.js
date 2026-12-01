@@ -2035,6 +2035,19 @@ function shake(mag){shakeT=performance.now()+140;shakeMag=mag}
 function dm(f,t,k){var d=document.createElement('div');d.className='d '+(k||'');d.textContent=f+'：'+t;d.style.top=(8+Math.random()*62)+'%';$('dm').appendChild(d);setTimeout(function(){d.remove()},7000)}
 function rz(){var d=Math.min(2,window.devicePixelRatio||1);cv.width=Math.round(innerWidth*d);cv.height=Math.round(innerHeight*d);cx.setTransform(d,0,0,d,0,0)}
 addEventListener('resize',rz);addEventListener('orientationchange',function(){rz();setTimeout(rz,260)});rz();
+/* 进游戏自动横屏:借点击手势全屏+锁横屏;不支持的设备(iOS Safari)静默降级为旋转提示条 */
+function goLand(){try{
+if(!('ontouchstart' in window))return;
+if(Math.min(screen.width||9999,screen.height||9999)>860)return;
+var lock=function(){try{if(window.screen&&screen.orientation&&screen.orientation.lock){var q=screen.orientation.lock('landscape');if(q&&q.catch)q.catch(function(){})}}catch(e){}};
+var el=document.documentElement,p=null;
+if(el.requestFullscreen)p=el.requestFullscreen();
+else if(el.webkitRequestFullscreen)p=el.webkitRequestFullscreen();
+if(p&&p.then)p.then(lock).catch(function(){lock()});
+else lock();
+}catch(e){}}
+function exitLand(){try{if(window.screen&&screen.orientation&&screen.orientation.unlock)screen.orientation.unlock()}catch(e){}
+try{if(document.fullscreenElement&&document.exitFullscreen){var p=document.exitFullscreen();if(p&&p.catch)p.catch(function(){})}}catch(e){}}
 /* ---------------- 音效(WebAudio 合成,无素材) ---------------- */
 var AC=null,muted=false,noiseBuf=null,sfxLast={};var OFF={exp:0,h:0};
 function au(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){AC=null}}if(AC&&AC.state==='suspended')AC.resume();return AC}
@@ -2173,7 +2186,7 @@ case 'duelInvite':if(confirm('【约战】'+m.from+' 向你发起擂台挑战！
 case 'duelOpen':toast('公开房号：'+m.code);$('duCode').value=m.code;break;
 case 'arenaOn':inArenaW=true;inMatch=false;inCaveW=false;show(null);var hd3=$('hud');hd3.classList.remove('hide');hd3.classList.add('ctlonly');hd3.style.display='';toast(m.watch?'观战中：'+m.code:'擂台开打！对手 '+m.foe);startLoop();break;
 case 'arenaState':AST=m;break;
-case 'arenaEnd':inArenaW=false;AST=null;$('hud').classList.remove('ctlonly');$('hud').style.display='';bigText(m.winner===myName?'擂台胜！':'擂台落幕');toast('擂台结束：胜者 '+m.winner+'（彩头 '+m.stake+' 灵石）');show('sCave');refreshCave();break;
+case 'arenaEnd':exitLand();inArenaW=false;AST=null;$('hud').classList.remove('ctlonly');$('hud').style.display='';bigText(m.winner===myName?'擂台胜！':'擂台落幕');toast('擂台结束：胜者 '+m.winner+'（彩头 '+m.stake+' 灵石）');show('sCave');refreshCave();break;
 case 'layer':toast('进入 '+m.name+'（真人 '+m.humans+'）');LAYERNAME=m.name;break;
 case 'welcome':uid=m.uid;localStorage.setItem('wj_uid',uid);prof=m.profile;sys=m.system;myName=prof.name;$('nm').value=myName;
 if(m.account){acct=m.account;localStorage.setItem('wj_username',acct)}updAcct();
@@ -2206,11 +2219,11 @@ case 'duel':$('dt').textContent='夺舍 '+m.target;$('sDuel').classList.add('on'
 case 'defend':$('dt').textContent=m.from+' 正在夺舍你！';$('sDuel').classList.add('on');break;
 case 'possWin':$('sDuel').classList.remove('on');$('sDead').classList.remove('on');ban({text:'夺舍成功！你接管了 '+m.name+' 的身体',type:'possess'});cv.classList.add('inv');setTimeout(function(){cv.classList.remove('inv')},340);var fl2=$('flash');fl2.style.background='radial-gradient(circle,rgba(160,80,255,.5),transparent 70%)';fl2.classList.remove('on');void fl2.offsetWidth;fl2.classList.add('on');bigText('鸠占鹊巢！');break;
 case 'possLose':$('sDuel').classList.remove('on');toast('夺舍失败，魂力受损');break;
-case 'settle':inMatch=false;$('hud').classList.add('hide');$('sDead').classList.remove('on');$('sDuel').classList.remove('on');$('vig').classList.remove('on');
+case 'settle':exitLand();inMatch=false;$('hud').classList.add('hide');$('sDead').classList.remove('on');$('sDuel').classList.remove('on');$('vig').classList.remove('on');
 $('sr').innerHTML=hooksHTML(m)+'你的排名：第 '+m.rank+' 名<br/>'+m.board.slice(0,8).map(function(b,i){return (i+1)+'. '+b.name+' 爽值'+b.shuang+' 击杀'+b.kills+(b.evolved?' [已觉醒]':'')}).join('<br/>');
 $('ss').innerHTML=m.story.map(function(c){return '<div class="chap">《'+c+'》</div>'}).join('');
 $('sw').innerHTML='获得灵石 '+m.stones+'，私域修为 '+m.gain+growthHTML(m);$('bNext').textContent=(m.hooks&&m.hooks.nemesis)?('再来一局：亲手打脸 '+m.hooks.nemesis):'再来一局（保留当前系统）';show('sSet');break;
-case 'left':inMatch=false;$('hud').classList.add('hide');$('vig').classList.remove('on');if(m.profile)prof=m.profile;cave();show('sCave');break}}
+case 'left':exitLand();inMatch=false;$('hud').classList.add('hide');$('vig').classList.remove('on');if(m.profile)prof=m.profile;cave();show('sCave');break}}
 var ULTC={meteor:'#ff7a3c',summon:'#4dffc3',devour:'#b06aff',heal:'#4dff88',shield:'#6ad1ff',berserk:'#ff4d6d',blink:'#a3e8ff',time:'#8a6aff',sign:'#ffd76a',flag:'#ffd76a',execute:'#ff4d6d',stealth:'#9aa3c0',reveal:'#6ad1ff',swap:'#ff6af2',charge:'#ffe9a3',revive:'#4dff88'};
 var narrTimer=null,globTimer=null,dmkAt=0;
 function narrShow(t){var n=$('narr');n.textContent='—— '+t+' ——';n.classList.add('on');clearTimeout(narrTimer);narrTimer=setTimeout(function(){n.classList.remove('on')},3600)}
@@ -2380,11 +2393,11 @@ var teles=[];
 var CST=null, inCaveW=false;
 function startLoop(){/* 主循环 loop() 页面加载即常驻,无需重复启动 */}
 function enterCaveWorld(){inCaveW=true;inMatch=false;show(null);$('caveBar').classList.remove('hide');var hd2=$('hud');hd2.classList.remove('hide');hd2.classList.add('ctlonly');hd2.style.display='';startLoop()}
-$('bEnterCave').onclick=function(){send({type:'enterCave'})};
-$('bDuelReq').onclick=function(){var t=$('duTarget').value.trim();if(!t){toast('先填对手名字');return}send({type:'duelReq',target:t,stake:+$('duStake').value||0})};
-$('bDuelOpen').onclick=function(){send({type:'duelOpen',stake:+$('duStake').value||0})};
-$('bDuelJoin').onclick=function(){var c=$('duCode').value.trim();if(!c)return;send({type:'duelResp',code:c,ok:1});setTimeout(function(){if(!inArenaW)send({type:'duelWatch',code:c})},600)};
-$('cbLeave').onclick=function(){send({type:'leaveCave'});inCaveW=false;CST=null;$('caveBar').classList.add('hide');$('hud').classList.remove('ctlonly');$('hud').style.display='';show('sCave');refreshCave()};
+$('bEnterCave').onclick=function(){goLand();send({type:'enterCave'})};
+$('bDuelReq').onclick=function(){var t=$('duTarget').value.trim();if(!t){toast('先填对手名字');return}goLand();send({type:'duelReq',target:t,stake:+$('duStake').value||0})};
+$('bDuelOpen').onclick=function(){goLand();send({type:'duelOpen',stake:+$('duStake').value||0})};
+$('bDuelJoin').onclick=function(){var c=$('duCode').value.trim();if(!c)return;goLand();send({type:'duelResp',code:c,ok:1});setTimeout(function(){if(!inArenaW)send({type:'duelWatch',code:c})},600)};
+$('cbLeave').onclick=function(){exitLand();send({type:'leaveCave'});inCaveW=false;CST=null;$('caveBar').classList.add('hide');$('hud').classList.remove('ctlonly');$('hud').style.display='';show('sCave');refreshCave()};
 $('cbSign').onclick=function(){send({type:'cave',a:'sign'})};
 $('cbTrain').onclick=function(){send({type:'cave',a:'train'})};
 $('cbBreak').onclick=function(){send({type:'cave',a:'break'})};
@@ -2557,10 +2570,10 @@ $('bAcctLogin').onclick=function(){if(!ws||ws.readyState!==1){toast('连接中�
 $('bAcctReg').onclick=function(){if(!ws||ws.readyState!==1){toast('连接中，稍候再试');return}var u=$('au').value.trim(),p=$('ap').value;if(!u||!p){toast('先填用户名和密码');return}send({type:'register',username:u,password:p});$('ap').value=''};
 $('bAcctOut').onclick=function(){acct=null;localStorage.removeItem('wj_username');localStorage.removeItem('wj_uid');$('ap').value='';updAcct();toast('已退出登录，下次打开为游客；用账号登录可找回存档')};
 updAcct();
-$('bEnter').onclick=function(){send({type:'enter'})};
+$('bEnter').onclick=function(){goLand();send({type:'enter'})};
 function askChallenge(){if(!PROF)return;if((PROF.layer||0)>=2){toast('已是最高层');return}if(confirm('越阶挑战：进入高一层秘境，对手境界更高、掉落更好。\\n危险警告：你会被高境界对手压制，确定？'))send({type:'enter',challenge:1})}
 $('bCave').onclick=function(){cave();show('sCave')};
-$('bCaveEnter').onclick=function(){send({type:'enter'})};
+$('bCaveEnter').onclick=function(){goLand();send({type:'enter'})};
 function askReroll(){var cur=sys?sys.name:'（未绑定）';if(!confirm('当前系统：'+cur+'\\n重抽将永久替换，新系统随机，消耗 100 灵石。\\n确定重抽？'))return false;send({type:'roll',force:true});return true}
 $('bReroll').onclick=function(){askReroll()};
 $('bReroll2').onclick=function(){if(askReroll())setTimeout(function(){if(prof)cave()},600)};
@@ -2577,8 +2590,8 @@ $('bReb').onclick=function(){send({type:'respawn',mode:'rebirth'});$('sDead').cl
 $('bCurse').onclick=function(){send({type:'curse'});$('bCurse').classList.add('hide')};
 $('bGho').onclick=function(){send({type:'respawn',mode:'ghost'});$('sDead').classList.remove('on')};
 $('bTap').onclick=function(){send({type:'tap'})};
-$('bNext').onclick=function(){show(null);send({type:'enter'})};
-$('bAgain2').onclick=function(){if(!askReroll())return;setTimeout(function(){show(null);send({type:'enter'})},700)};
+$('bNext').onclick=function(){goLand();show(null);send({type:'enter'})};
+$('bAgain2').onclick=function(){if(!askReroll())return;goLand();setTimeout(function(){show(null);send({type:'enter'})},700)};
 $('bSetCave').onclick=function(){send({type:'leave'})};
 $('bChat').onclick=function(){var t=$('cin').value.trim();if(!t)return;send({type:'chat',text:t});$('cin').value=''};
 $('cin').addEventListener('keydown',function(e){if(e.key==='Enter')$('bChat').click();e.stopPropagation()});
