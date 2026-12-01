@@ -11,6 +11,7 @@ const WebSocket = require('ws');
 
 const PORT = process.env.PORT || 3000;
 const DATA = path.join(__dirname, 'data.json');
+const USERSF = path.join(__dirname, 'users.json');
 const WORLD = 2400, MID = 1200, MATCH = 360, TICK = 50, MAXENT = 40, VIEW = 900;
 
 /* ---------------- 120 系统 ---------------- */
@@ -178,7 +179,17 @@ const profiles = new Map();
 function load() { try { for (const p of JSON.parse(fs.readFileSync(DATA, 'utf8')).profiles || []) profiles.set(p.uid, p); } catch (e) {} }
 function save() { try { fs.writeFileSync(DATA, JSON.stringify({ profiles: [...profiles.values()] })); } catch (e) {} }
 load(); setInterval(save, 15000);
-process.on('SIGINT', () => { save(); process.exit(); });
+process.on('SIGINT', () => { save(); saveUsers(); process.exit(); });
+
+/* ---------------- 账号（注册/登录，密码 scrypt 哈希，存 users.json） ---------------- */
+const users = new Map(); // username -> { username, uid, salt, hash, createdAt }
+function loadUsers() { try { for (const u of JSON.parse(fs.readFileSync(USERSF, 'utf8')).users || []) users.set(u.username, u); } catch (e) {} }
+function saveUsers() { try { fs.writeFileSync(USERSF, JSON.stringify({ users: [...users.values()] })); } catch (e) {} }
+loadUsers();
+const UNAME_RE = /^[A-Za-z0-9_一-龥]{3,16}$/;
+function hashPw(pw, salt) { return crypto.scryptSync(String(pw), salt, 64); }
+function checkPw(pw, u) { const h = hashPw(pw, u.salt); const exp = Buffer.from(u.hash, 'hex'); return h.length === exp.length && crypto.timingSafeEqual(h, exp); }
+function usernameOfUid(uid) { for (const u of users.values()) if (u.uid === uid) return u.username; return null; }
 
 function newProfile(uid, name) {
   return { uid, name: name || '路人甲' + ri(100, 999), systemId: null, perm: 0, exp: 0, stones: 300, luck: 0, fame: 0, matches: 0, wins: 0, kills: 0, deaths: 0, poss: 0, debt: 0, lastSeen: now(), lastSign: '', chronicle: [], enemies: {} };
@@ -186,6 +197,13 @@ function newProfile(uid, name) {
 const need = p => Math.floor(300 * Math.pow(1.55, p.perm));
 function pub(p) {
   return { name: p.name, perm: p.perm, realm: realm(p.perm + 1), exp: p.exp, need: need(p), stones: p.stones, luck: p.luck, fame: p.fame, matches: p.matches, wins: p.wins, kills: p.kills, deaths: p.deaths, poss: p.poss, chronicle: p.chronicle.slice(-14) };
+}
+function attachProfile(ws, prof) {
+  ws.uid = prof.uid; clients.add(ws);
+  const dt = Math.min((now() - prof.lastSeen) / 1000, 8 * 3600);
+  const gain = Math.floor(dt * (1 + prof.perm * 0.5));
+  prof.exp += gain; prof.lastSeen = now();
+  send(ws, 'welcome', { uid: prof.uid, profile: pub(prof), offline: gain, system: prof.systemId ? sysById(prof.systemId) : null, count: SYSTEMS.length, account: usernameOfUid(prof.uid) });
 }
 
 /* ---------------- 网络 ---------------- */
@@ -623,11 +641,37 @@ function handle(ws, m) {
       let prof = m.uid && profiles.get(m.uid);
       if (!prof) { const id = crypto.randomBytes(10).toString('hex'); prof = newProfile(id, m.name); profiles.set(id, prof); }
       if (m.name) prof.name = String(m.name).slice(0, 12);
-      ws.uid = prof.uid; clients.add(ws);
-      const dt = Math.min((now() - prof.lastSeen) / 1000, 8 * 3600);
-      const gain = Math.floor(dt * (1 + prof.perm * 0.5));
-      prof.exp += gain; prof.lastSeen = now();
-      send(ws, 'welcome', { uid: prof.uid, profile: pub(prof), offline: gain, system: prof.systemId ? sysById(prof.systemId) : null, count: SYSTEMS.length });
+      attachProfile(ws, prof);
+      break;
+    }
+    case 'register': {
+      if (ws.inMatch) { send(ws, 'authErr', { msg: '对局中不能操作账号' }); break; }
+      const un = String(m.username || '').trim();
+      const pw = String(m.password || '');
+      if (!UNAME_RE.test(un)) { send(ws, 'authErr', { msg: '用户名需 3-16 位（字母/数字/下划线/中文）' }); break; }
+      if (pw.length < 6) { send(ws, 'authErr', { msg: '密码至少 6 位' }); break; }
+      if (users.has(un)) { send(ws, 'authErr', { msg: '用户名已被注册' }); break; }
+      if (!p) { send(ws, 'authErr', { msg: '请先进入游戏再绑定账号' }); break; }
+      const bound = usernameOfUid(p.uid);
+      if (bound) { send(ws, 'authErr', { msg: '当前号已绑定账号：' + bound }); break; }
+      const salt = crypto.randomBytes(16).toString('hex');
+      users.set(un, { username: un, uid: p.uid, salt, hash: hashPw(pw, salt).toString('hex'), createdAt: new Date().toISOString() });
+      saveUsers();
+      attachProfile(ws, p);
+      send(ws, 'authOk', { username: un, msg: '注册成功，当前号已绑定' });
+      break;
+    }
+    case 'login': {
+      if (ws.inMatch) { send(ws, 'authErr', { msg: '对局中不能切换账号' }); break; }
+      const un = String(m.username || '').trim();
+      const pw = String(m.password || '');
+      const u = users.get(un);
+      if (!u) { hashPw(pw, '00000000000000000000000000000000'); send(ws, 'authErr', { msg: '账号或密码不对' }); break; }
+      if (!checkPw(pw, u)) { send(ws, 'authErr', { msg: '账号或密码不对' }); break; }
+      const prof = profiles.get(u.uid);
+      if (!prof) { send(ws, 'authErr', { msg: '账号或密码不对' }); break; }
+      attachProfile(ws, prof);
+      send(ws, 'authOk', { username: un, msg: '登录成功' });
       break;
     }
     case 'roll': {
@@ -795,6 +839,14 @@ button.huge{width:100%;padding:24px;font-size:28px}
 <h1>万界剧本</h1><p class="sub">开局一个系统 · 手机电脑同服乱斗 · 120种系统</p>
 <input id="nm" maxlength="12" placeholder="输入道号，例如：林凡"/>
 <button id="bLogin" class="p" style="width:100%">投胎入界</button>
+<div id="acctBox" style="margin-top:14px;border-top:1px solid #4a3a5a;padding-top:10px">
+<div class="sub">账号（可选：绑定后换设备也能用账号密码找回存档）</div>
+<div id="acctState" class="sub" style="color:#6ad1ff">游客（未绑定账号）</div>
+<input id="au" maxlength="16" placeholder="用户名（3-16位）"/>
+<input id="ap" type="password" maxlength="64" placeholder="密码（至少6位）"/>
+<div class="row"><button id="bAcctLogin" class="p">登录</button><button id="bAcctReg" class="g">注册并绑定当前号</button></div>
+<button id="bAcctOut" class="g hide" style="width:100%;margin-top:6px">退出登录</button>
+</div>
 <div id="rollBox" class="hide"><div class="sub" style="margin-top:12px">天道已为你绑定系统：</div><div id="rollRes"></div>
 <button id="bEnter" class="p" style="width:100%">进入万界乱斗</button>
 <button id="bCave" class="g" style="width:100%;margin-top:8px">先回私域成长</button></div>
@@ -838,6 +890,8 @@ button.huge{width:100%;padding:24px;font-size:28px}
 <script>
 var cv=document.getElementById('c'),cx=cv.getContext('2d');
 var ws=null,uid=localStorage.getItem('wj_uid'),myName=localStorage.getItem('wj_name')||'';
+var acct=localStorage.getItem('wj_username')||null;
+function updAcct(){var el=$('acctState');if(!el)return;if(acct){el.textContent='已登录：'+acct;$('bAcctOut').classList.remove('hide');$('au').value=acct}else{el.textContent='游客（未绑定账号）';$('bAcctOut').classList.add('hide')}}
 var S=null,prof=null,sys=null,inMatch=false,cam={x:1200,y:1200,z:1},mouse={x:0,y:0,down:false,on:false},keys={},inp={atk:false,ult:false,dash:false},sv={x:0,y:0},parts=[];
 function $(i){return document.getElementById(i)}
 function show(i){var a=document.querySelectorAll('.scr');for(var k=0;k<a.length;k++)a[k].classList.remove('on');if(i)$(i).classList.add('on')}
@@ -858,10 +912,13 @@ $('cs').innerHTML=card(sys);
 $('cc').innerHTML=(prof.chronicle||[]).map(function(c){return '《'+c+'》'}).join('<br/>')}
 function hd(m){switch(m.type){
 case 'welcome':uid=m.uid;localStorage.setItem('wj_uid',uid);prof=m.profile;sys=m.system;myName=prof.name;$('nm').value=myName;
+if(m.account){acct=m.account;localStorage.setItem('wj_username',acct)}updAcct();
 if(m.offline>0)toast('离线修行获得修为 '+m.offline);
 if(sys){$('rollBox').classList.remove('hide');$('rollRes').innerHTML=card(sys)}show('sLogin');break;
 case 'rolled':sys=m.system;$('rollBox').classList.remove('hide');$('rollRes').innerHTML=card(sys);ban({text:'绑定系统：'+sys.name+' · '+sys.tierName,type:sys.tier===0?'wangzha':'normal'});break;
 case 'profile':prof=m.profile;cave();break;
+case 'authOk':acct=m.username;localStorage.setItem('wj_username',acct);updAcct();toast(m.msg||'成功');break;
+case 'authErr':toast(m.msg||'操作失败');break;
 case 'matchStart':inMatch=true;sys=m.system;$('hud').classList.remove('hide');show(null);break;
 case 'state':S=m;hud();break;
 case 'banner':ban(m);break;
@@ -976,6 +1033,10 @@ $('bTaunt').onclick=function(){send({type:'taunt'})};
 $('bBurn').onclick=function(){send({type:'burn'})};
 $('bLogin').onclick=function(){myName=$('nm').value.trim()||('路人甲'+Math.floor(Math.random()*999));localStorage.setItem('wj_name',myName);
 if(ws&&ws.readyState===1){send({type:'hello',uid:uid,name:myName});setTimeout(function(){send({type:'roll'})},250)}else{conn();setTimeout(function(){send({type:'roll'})},900)}};
+$('bAcctLogin').onclick=function(){if(!ws||ws.readyState!==1){toast('连接中，稍候再试');return}var u=$('au').value.trim(),p=$('ap').value;if(!u||!p){toast('先填用户名和密码');return}send({type:'login',username:u,password:p});$('ap').value=''};
+$('bAcctReg').onclick=function(){if(!ws||ws.readyState!==1){toast('连接中，稍候再试');return}var u=$('au').value.trim(),p=$('ap').value;if(!u||!p){toast('先填用户名和密码');return}send({type:'register',username:u,password:p});$('ap').value=''};
+$('bAcctOut').onclick=function(){acct=null;localStorage.removeItem('wj_username');localStorage.removeItem('wj_uid');updAcct();toast('已退出登录，下次打开为游客；用账号登录可找回存档')};
+updAcct();
 $('bEnter').onclick=function(){send({type:'enter'})};
 $('bCave').onclick=function(){cave();show('sCave')};
 $('bCaveEnter').onclick=function(){send({type:'enter'})};
